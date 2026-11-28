@@ -49,6 +49,9 @@ if [[ "${1:-}" == "--install" ]]; then
     pkill -x "$APP_NAME" 2>/dev/null || true
     rm -rf "/Applications/${APP_NAME}.app"
     cp -R "$APP" /Applications/
+    # Drop the build copy so Spotlight/Launchpad only see the installed app.
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$APP" || true
+    rm -rf "$APP"
     open "/Applications/${APP_NAME}.app"
     echo "Installed to /Applications/${APP_NAME}.app"
 fi
