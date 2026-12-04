@@ -80,7 +80,8 @@ struct PickerView: View {
             }
             Spacer()
             KeyHint(key: "↵", label: Paster.isTrusted ? "Paste" : "Copy")
-            KeyHint(key: "⌘↵", label: "Copy")
+            KeyHint(key: "⌘↵", label: Paster.isTrusted ? "Paste Plain Text" : "Copy Plain Text")
+            KeyHint(key: "⌥↵", label: "Copy")
             KeyHint(key: "⌘⌫", label: "Delete")
             KeyHint(key: "esc", label: "Close")
         }
@@ -145,6 +146,15 @@ private struct ItemRow: View {
         HStack(spacing: 10) {
             ItemIcon(item: item, store: store)
                 .frame(width: 22, height: 22)
+                .overlay(alignment: .bottomTrailing) {
+                    if item.kind != .text, let icon = store.sourceAppIcon(for: item) {
+                        Image(nsImage: icon)
+                            .resizable()
+                            .frame(width: 13, height: 13)
+                            .shadow(color: .black.opacity(0.35), radius: 1)
+                            .offset(x: 4, y: 4)
+                    }
+                }
             Text(item.title.isEmpty ? " " : item.title)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -172,8 +182,13 @@ private struct ItemIcon: View {
     var body: some View {
         switch item.kind {
         case .text:
-            Image(systemName: looksLikeLink ? "link" : "text.alignleft")
-                .foregroundStyle(.secondary)
+            if let icon = store.sourceAppIcon(for: item) {
+                Image(nsImage: icon)
+                    .resizable()
+            } else {
+                Image(systemName: looksLikeLink ? "link" : "text.alignleft")
+                    .foregroundStyle(.secondary)
+            }
         case .image:
             if let image = store.image(for: item) {
                 Image(nsImage: image)

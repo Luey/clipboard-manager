@@ -6,6 +6,12 @@ enum ClipKind: String, Codable {
     case file
 }
 
+/// One formatted representation of copied text, e.g. RTF or HTML.
+struct RichTextFormat: Codable {
+    var type: String
+    var data: Data
+}
+
 struct ClipboardItem: Codable, Identifiable, Equatable {
     let id: UUID
     var kind: ClipKind
@@ -18,6 +24,8 @@ struct ClipboardItem: Codable, Identifiable, Equatable {
     var byteCount: Int?
     /// Absolute paths (for `.file` items).
     var filePaths: [String]?
+    /// File name of the saved formatting (RTF / HTML) for `.text` items that had any.
+    var richTextFileName: String?
     /// Content hash used to de-duplicate entries.
     var hash: String
     var date: Date

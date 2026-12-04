@@ -5,8 +5,10 @@ A small menu-bar clipboard history for macOS, in the spirit of Raycast's Clipboa
 - Records text, images, and copied files (from Finder) as you copy them
 - **⇧⌘V** opens the picker from anywhere
 - Search by typing, move with **↑ / ↓** (or ⌃N / ⌃P), preview on the right
-- **↵** pastes into the app you were in, **⌘↵** only copies, **⌘1–9** pastes the nth item,
-  **⌘⌫** deletes an item, **esc** closes
+- **↵** pastes into the app you were in, **⌘↵** pastes as plain text, **⌥↵** only copies,
+  **⌘1–9** pastes the nth item, **⌘⌫** deletes an item, **esc** closes
+- Text keeps its formatting (RTF / HTML) when pasted with **↵**; for files, **⌘↵** pastes their paths
+- Each entry shows the icon of the app it was copied from (as a corner badge on images and files)
 - Copying something already in the history moves it to the top instead of duplicating it
 - Skips items marked concealed/transient (password managers such as 1Password)
 - Keeps the last 500 items in `~/Library/Application Support/ClipboardManager`

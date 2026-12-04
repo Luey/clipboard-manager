@@ -101,8 +101,8 @@ final class PickerController: NSObject, NSWindowDelegate {
 
     // MARK: - Choosing an item
 
-    private func choose(_ item: ClipboardItem, paste: Bool) {
-        store.copyToPasteboard(item)
+    private func choose(_ item: ClipboardItem, paste: Bool, plainText: Bool = false) {
+        store.copyToPasteboard(item, plainText: plainText)
         hide()
         guard paste else { return }
         guard Paster.isTrusted else {
@@ -138,6 +138,7 @@ final class PickerController: NSObject, NSWindowDelegate {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let command = flags.contains(.command)
         let control = flags.contains(.control)
+        let option = flags.contains(.option)
 
         switch event.keyCode {
         case 126: model.move(-1); return true // ↑
@@ -145,7 +146,7 @@ final class PickerController: NSObject, NSWindowDelegate {
         case 116: model.move(-8); return true // page up
         case 121: model.move(8); return true  // page down
         case 36, 76: // return / enter
-            if let item = model.selected { choose(item, paste: !command) }
+            if let item = model.selected { choose(item, paste: !option, plainText: command) }
             return true
         case 53: hide(); return true // esc
         case 51 where command: model.deleteSelected(); return true // ⌘⌫

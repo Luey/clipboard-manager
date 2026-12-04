@@ -8,15 +8,19 @@ final class ClipboardStore: ObservableObject {
 
     let maxItems = 500
     let maxImageBytes = 50 * 1024 * 1024
+    let maxRichTextBytes = 5 * 1024 * 1024
+    private static let richTextTypes: Set<NSPasteboard.PasteboardType> = [.rtfd, .rtf, .html]
 
     private let pasteboard = NSPasteboard.general
     private var lastChangeCount: Int
     private var timer: Timer?
     private var saveWorkItem: DispatchWorkItem?
     private let imageCache = NSCache<NSString, NSImage>()
+    private let appIconCache = NSCache<NSString, NSImage>()
 
     let directory: URL
     let imagesDirectory: URL
+    let richTextDirectory: URL
     private var historyURL: URL { directory.appendingPathComponent("history.json") }
 
     /// Pasteboard markers used by password managers and other apps to say
@@ -32,7 +36,9 @@ final class ClipboardStore: ObservableObject {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         directory = support.appendingPathComponent("ClipboardManager", isDirectory: true)
         imagesDirectory = directory.appendingPathComponent("images", isDirectory: true)
+        richTextDirectory = directory.appendingPathComponent("richtext", isDirectory: true)
         try? FileManager.default.createDirectory(at: imagesDirectory, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: richTextDirectory, withIntermediateDirectories: true)
         lastChangeCount = pasteboard.changeCount
         load()
     }
@@ -84,8 +90,17 @@ final class ClipboardStore: ObservableObject {
             item.kind = .text
             item.text = string
             item.hash = Self.sha("text:" + string)
-            add(item)
+            addText(item, formats: richTextFormats(in: types))
         }
+    }
+
+    /// The formatted representations on the pasteboard, in the source app's order.
+    private func richTextFormats(in types: [NSPasteboard.PasteboardType]) -> [RichTextFormat] {
+        let formats = types.filter(Self.richTextTypes.contains).compactMap { type in
+            pasteboard.data(forType: type).map { RichTextFormat(type: type.rawValue, data: $0) }
+        }
+        let bytes = formats.reduce(0) { $0 + $1.data.count }
+        return bytes <= maxRichTextBytes ? formats : []
     }
 
     private func captureImage(into base: ClipboardItem) {
@@ -135,6 +150,42 @@ final class ClipboardStore: ObservableObject {
         scheduleSave()
     }
 
+    /// Adds a text item. Copying the same text again takes on the latest formatting (or lack of it).
+    private func addText(_ base: ClipboardItem, formats: [RichTextFormat]) {
+        if let index = items.firstIndex(where: { $0.hash == base.hash }) {
+            var existing = items[index]
+            setFormats(formats, for: &existing)
+            items[index] = existing
+            _ = moveExistingToTop(hash: base.hash)
+        } else {
+            var item = base
+            setFormats(formats, for: &item)
+            add(item)
+        }
+    }
+
+    private func setFormats(_ formats: [RichTextFormat], for item: inout ClipboardItem) {
+        let name = item.id.uuidString + ".plist"
+        let url = richTextDirectory.appendingPathComponent(name)
+        item.richTextFileName = nil
+        guard !formats.isEmpty else {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        do {
+            try PropertyListEncoder().encode(formats).write(to: url, options: .atomic)
+            item.richTextFileName = name
+        } catch {
+            NSLog("ClipboardManager: failed to write formatting: \(error)")
+        }
+    }
+
+    private func formats(for item: ClipboardItem) -> [RichTextFormat] {
+        guard let name = item.richTextFileName,
+              let data = try? Data(contentsOf: richTextDirectory.appendingPathComponent(name)) else { return [] }
+        return (try? PropertyListDecoder().decode([RichTextFormat].self, from: data)) ?? []
+    }
+
     /// If an identical item already exists, bump it to the top instead of duplicating.
     private func moveExistingToTop(hash: String) -> Bool {
         guard let index = items.firstIndex(where: { $0.hash == hash }) else { return false }
@@ -158,6 +209,9 @@ final class ClipboardStore: ObservableObject {
     }
 
     private func deleteFiles(for item: ClipboardItem) {
+        if let name = item.richTextFileName {
+            try? FileManager.default.removeItem(at: richTextDirectory.appendingPathComponent(name))
+        }
         guard let name = item.imageFileName else { return }
         imageCache.removeObject(forKey: name as NSString)
         try? FileManager.default.removeItem(at: imagesDirectory.appendingPathComponent(name))
@@ -165,12 +219,21 @@ final class ClipboardStore: ObservableObject {
 
     // MARK: - Writing back to the pasteboard
 
-    func copyToPasteboard(_ item: ClipboardItem) {
+    /// With `plainText`, text loses its formatting and files become their paths.
+    /// Images have no text form, so they are written as usual.
+    func copyToPasteboard(_ item: ClipboardItem, plainText: Bool = false) {
         switch item.kind {
         case .text:
             guard let text = item.text else { return }
+            let entry = NSPasteboardItem()
+            if !plainText {
+                for format in formats(for: item) {
+                    entry.setData(format.data, forType: NSPasteboard.PasteboardType(format.type))
+                }
+            }
+            entry.setString(text, forType: .string)
             pasteboard.clearContents()
-            pasteboard.setString(text, forType: .string)
+            pasteboard.writeObjects([entry])
         case .image:
             guard let name = item.imageFileName,
                   let data = try? Data(contentsOf: imagesDirectory.appendingPathComponent(name)) else { return }
@@ -184,9 +247,16 @@ final class ClipboardStore: ObservableObject {
             let urls = (item.filePaths ?? []).map { URL(fileURLWithPath: $0) as NSURL }
             guard !urls.isEmpty else { return }
             pasteboard.clearContents()
-            pasteboard.writeObjects(urls)
+            if plainText {
+                pasteboard.setString((item.filePaths ?? []).joined(separator: "\n"), forType: .string)
+            } else {
+                pasteboard.writeObjects(urls)
+            }
         }
-        // The monitor will see this change and bump the item to the top.
+        // Don't re-capture our own write (a plain-text one would drop the saved
+        // formatting); just bump the item to the top.
+        lastChangeCount = pasteboard.changeCount
+        _ = moveExistingToTop(hash: item.hash)
     }
 
     // MARK: - Images
@@ -197,6 +267,16 @@ final class ClipboardStore: ObservableObject {
         guard let image = NSImage(contentsOf: imagesDirectory.appendingPathComponent(name)) else { return nil }
         imageCache.setObject(image, forKey: name as NSString)
         return image
+    }
+
+    /// The icon of the app the item was copied from, if it is still installed.
+    func sourceAppIcon(for item: ClipboardItem) -> NSImage? {
+        guard let bundleID = item.sourceAppBundleID else { return nil }
+        if let cached = appIconCache.object(forKey: bundleID as NSString) { return cached }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        appIconCache.setObject(icon, forKey: bundleID as NSString)
+        return icon
     }
 
     // MARK: - Persistence
